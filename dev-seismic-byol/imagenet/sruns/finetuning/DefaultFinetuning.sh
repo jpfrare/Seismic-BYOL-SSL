@@ -11,10 +11,10 @@ ERROR_FILE="/petrobr/parceirosbr/home/joao.frare/workspace/spfm/Seismic-Byol/dev
 #80 9
 
 repetition=(0 1 2)
-finetune_dataset=(f3_N seam_ai_N)
-protocol=(linear_readout full_finetuning)
+finetune_dataset=(seam_ai_N)
+protocol=(full_finetuning)
 version=(traditional modern)
-num_classes=(80 9)
+num_classes=(477 200 80 9)
 red_mode=default
 
 for n in "${num_classes[@]}"; do
