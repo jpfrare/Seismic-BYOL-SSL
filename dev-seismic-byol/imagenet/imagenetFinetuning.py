@@ -9,7 +9,6 @@ import torch.nn as nn
 from torchmetrics import JaccardIndex, MetricCollection
 import timm
 import timm.optim
-from timm.loss import BinaryCrossEntropy
 from torch.optim.lr_scheduler import CosineAnnealingLR
 
 # -------------------- Lightning --------------------
@@ -34,13 +33,11 @@ from base.ImagenetModel import ImagenetModel
 from base.InformationOrganizer import FinetuningOrganizer
 
 #----------------------------------------Organizador do finetuning----------------------
-DATASET_ROOT = "/petrobr/parceirosbr/spfm/datasets/ImageNet_2012/train"
+DATASET_ROOT = "/petrobr/parceirosbr/spfm/datasets/ImageNet_2012"
 TRAIN_ENTRIES = "/petrobr/parceirosbr/spfm/datasets/ImageNet_2012/extras_v3/entries-TRAIN.npy"
-VAL_ROOT = "/petrobr/parceirosbr/spfm/datasets/ImageNet_2012/val"
-GT_ROOT = "/petrobr/parceirosbr/home/joao.frare/workspace/spfm/sharedata/datasets/ImageNet_2012/extra_files/ILSVRC2012_devkit_t12/data/ILSVRC2012_validation_ground_truth.txt"
+VAL_ENTRIES = "/petrobr/parceirosbr/spfm/datasets/ImageNet_2012/extras/entries-VAL.npy"
 MAT_ROOT = "/petrobr/parceirosbr/home/joao.frare/workspace/spfm/sharedata/datasets/ImageNet_2012/extra_files/ILSVRC2012_devkit_t12/data/meta.mat"
 organizer = FinetuningOrganizer(data_root= '/petrobr/parceirosbr/spfm/joao.frare/logs+checkpoints_imagenet')
-organizer.set_readers(DATASET_ROOT, TRAIN_ENTRIES, VAL_ROOT, GT_ROOT, MAT_ROOT)
 seed_everything(organizer.args.repetition)
 #----------------------------------MODELO - Transfer Learning---------------------------
 num_classes = 6
@@ -54,8 +51,8 @@ print(f'Scratch: {organizer.args.scratch} || Backbone Config: {organizer.args.ba
 if not organizer.args.scratch:
     resnet50_backbone = timm.create_model('resnet50', pretrained=False, output_stride=8, num_classes= 0)
     fc = nn.Linear(2048, organizer.args.num_classes)
-    train_loss_fn = BinaryCrossEntropy()
-    val_loss_fn = BinaryCrossEntropy()
+    train_loss_fn = nn.CrossEntropyLoss()
+    val_loss_fn = nn.CrossEntropyLoss()
 
     pretrained_model = ImagenetModel(
         backbone= resnet50_backbone, 
@@ -106,14 +103,14 @@ training_parameters = {
         'weight_decay': 1e-4,
         'lr': learning_rate,
     },
+}
 
-    'lr_scheduler': CosineAnnealingLR,
+'''    'lr_scheduler': CosineAnnealingLR,
     'lr_scheduler_kwargs': {
         'T_max': num_epochs,
         'eta_min': 1e-6,
     },
-
-}
+'''
 
 
 if organizer.args.backbone_freeze == 'full_freeze':
@@ -171,8 +168,8 @@ if not (organizer.finetune_ckpt_dir / 'best.ckpt').exists():
     csv_logger = CSVLogger(organizer.finetune_log_dir, name='', version= '')
     #------------------------Callbacks-------------------------------------------------------------------------
     ckpt_callback = ModelCheckpoint(
-        monitor= 'val_loss',
-        mode= 'min',
+        monitor= 'val_mIoU',
+        mode= 'max',
         save_top_k=1,
         save_last= False,
         dirpath= organizer.finetune_ckpt_dir,
@@ -181,9 +178,9 @@ if not (organizer.finetune_ckpt_dir / 'best.ckpt').exists():
     )
 
     early_stopping = EarlyStopping(
-        monitor= 'val_loss',
+        monitor= 'val_mIoU',
         patience= 20,
-        mode= 'min'
+        mode= 'max'
     )
 
     lr_monitor = LearningRateMonitor(logging_interval="step")

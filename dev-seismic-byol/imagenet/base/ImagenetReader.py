@@ -37,7 +37,7 @@ class ImagenetReader():
     taxonomic_handler: TaxonomicHandler            #handler taxonomico caso necessário
     
 
-    def __init__(self, mat_path, entries_path, partition_path):
+    def __init__(self, entries_path, partition_path, mat_path):
         self.mat = loadmat(mat_path)['synsets']
         self.taxonomic_handler = TaxonomicHandler(mat_path)
 

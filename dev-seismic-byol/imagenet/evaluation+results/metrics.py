@@ -229,10 +229,14 @@ class Metrics():
     def build_default_dataframe(
         self, 
         version: str, 
+        relative: bool,
         pretrain: bool = True, 
         dataset: str | None = None, 
         protocol: str | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
         '''monta o heatmap para os experimentos default'''
+
+        if relative:
+            baseline = next(model for model in self.models if model.model_name == 'full')
 
         if pretrain:
             models = [model for model in self.models if not (model.scratch)]
@@ -248,14 +252,22 @@ class Metrics():
         for model in self.models:
             if pretrain:
                 mean, std = model.get_pretrain_top1acc(version)
-                mean *= 100
-                std *= 100
+
+                if relative:
+                    difference = model.get_pretrain_repetition_top1acc() - baseline.get_pretrain_repetition_top1acc()
+                    mean, std = np.mean(difference), np.std(difference, ddof= 1)
 
             else:
-                mean, std = model.get_finetune_miou(version, dataset, protocol)
-                mean *= 100
-                std *= 100
 
+                if relative:
+                    difference = model.get_finetune_repetition_miou(version, dataset, protocol)
+                    mean, std = np.mean(difference), np.mean(std, ddof= 1)
+
+                mean, std = model.get_finetune_miou(version, dataset, protocol)
+                
+            mean*= 100
+            std*= 100
+            
             df_mean.loc[model.pretrained_classes, model.pretrained_images] = mean
             df_std.loc[model.pretrained_classes, model.pretrained_images] = std
 
@@ -414,7 +426,6 @@ class Metrics():
 
         return ans
         
-
     def plot_taxonomic_x_default(
     self,
     title: str,
@@ -500,5 +511,98 @@ class Metrics():
             f"{title}.png",
             save_path,
         )
+
+    def plot_baseline_relative_metric(self, pretrain: bool, version: str, dataset: str | None, protocol: str | None, save_path: Path, num_classes_used = [1000, 500, 250, 125]):
+        baseline = next(
+        model for model in self.models
+        if model.reduction_mode == 'full'
+    )
+
+        baseline_repetitions = baseline.get_pretrain_repetition_top1acc(version)
+
+        fig, ax = plt.subplots(figsize=(9, 5))
+
+        for num_classes in num_classes_used:
+
+            # Seleciona apenas experimentos default dessa quantidade de classes
+            models = [
+                model for model in self.models
+                if model.reduction_mode == 'default'
+                and model.pretrained_classes == num_classes
+            ]
+
+            # Ordena pelo número REAL de imagens
+            models.sort(key=lambda model: model.pretrained_images)
+
+            if not models:
+                continue
+
+            x = []
+            means = []
+            stds = []
+            raw_accs = []
+
+            for model in models:
+                repetitions = model.get_pretrain_repetition_top1acc(version) if pretrain else model.get_finetune_repetition_miou(version, dataset, protocol)
+
+                # Diferença pareada em relação ao baseline
+                differences = repetitions - baseline_repetitions
+
+                x.append(model.pretrained_images)
+                means.append(np.mean(differences))
+                stds.append(np.std(differences, ddof=1))
+
+                # Acurácia absoluta para o rótulo do último ponto
+                raw_accs.append(np.mean(repetitions))
+
+            x = np.array(x)
+            means = np.array(means)
+            stds = np.array(stds)
+
+            ax.errorbar(
+                x,
+                means,
+                yerr=stds,
+                marker='o',
+                capsize=3,
+                linewidth=1.8,
+                label=f'{num_classes} classes'
+            )
+
+            # Rótulo da acurácia absoluta no último ponto
+            ax.annotate(
+                f'{raw_accs[-1]:.2f}%',
+                (x[-1], means[-1]),
+                xytext=(5, 5),
+                textcoords='offset points',
+                fontsize=8
+            )
+
+        if not pretrain:
+            scratch = next(model for model in self.models if model.model_name == 'Scratch')
+            miou_repetitions = scratch.get_finetune_repetition_miou(version, dataset, protocol)
+            differences = miou_repetitions - baseline_repetitions
+
+            mean = np.mean(differences)
+            ax.axhline(mean, color= 'black', linestyle= '--', linewidth= 1.5, label='Scratch')
+
+        ax.set_xlabel('Number of Pretrained Images')
+        ax.set_ylabel('Top-1 Accuracy Diff (pp)') if pretrain else ax.set_ylabel('mIoU Diff (pp)')
+        ax.set_title(f'{version.capitalize()} Pre-training')
+        ax.legend(title='Number of Classes')
+
+        ax.set_xscale('log')
+        ax.set_xticks([20_000, 40_000, 80_000, 160_000,
+                    320_000, 640_000, 1_280_000])
+        ax.set_xticklabels(['20k', '40k', '80k', '160k',
+                            '320k', '640k', '1.28M'])
+
+        ax.grid(alpha=0.25)
+
+        plt.tight_layout()
+
+        if save_path is not None:
+            plt.savefig(save_path, dpi=300, bbox_inches='tight')
+        
 
 

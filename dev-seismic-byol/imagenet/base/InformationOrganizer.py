@@ -100,15 +100,15 @@ class TrainOrganizer():
         elif self.args.reduction_mode == 'full':
             print('Using ImageNet full dataset!')
     
-    def set_readers(self, train_dataset_root, train_entries, val_root, ground_truth_root, mat_root):
-        train_reader = ImagenetReader(train_dataset_root, train_entries)
-        val_reader = ImagenetValReader(val_root, ground_truth_root, mat_root)
+    def set_readers(self, dataset_root, train_entries, val_entries, mat_path):
+        train_reader = ImagenetTrainReader(train_entries, Path(dataset_root/'train'), mat_path)
+        val_reader = ImagenetValReader(val_entries, Path(dataset_root/ 'val'), mat_path)
 
         if self.args.reduction_mode == 'taxonomic':
             #fará o agrupamento top down ou bottom up
             mode = 'Top Down' if self.args.top_down else 'Bottom Up'
-            self.args.num_classes = val_reader.to_coarse_classes(top_down= self.args.top_down, level= self.args.level, mat_path= mat_root)
-            train_reader.to_coarse_classes(top_down= self.args.top_down, level= self.args.level, mat_path= mat_root)
+            self.args.num_classes = val_reader.to_coarse_classes()
+            train_reader.to_coarse_classes()
 
             print(f'Using {self.args.num_classes} after {mode} clustering!')
         

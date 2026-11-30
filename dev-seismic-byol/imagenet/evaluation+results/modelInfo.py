@@ -12,10 +12,10 @@ class ModelInfo():
                                                                             #datasets e protocolos de finetuning
     version: list[str]                                                      #-> versões inclusas                      
     pretrain_acc1: dict[str: list[float]]                                   #-> Top-1 Accuracy em média e desvio padrão
-    pretrain_acc_per_class: dict[str: float]                                #-> Top-1 Accruacy por classe
+    pretrain_repetition_acc1: dict[str: np.array]                           #-> Top-1 Accuracy por repetição
     pretrain_dataframe: pd.DataFrame                                        #-> dataframe que contém os dados agregados das reeptições do pré-treino por step
     finetune_dataframes: dict                                               #-> dataframes que contém todos os dados agregados das repetiões de todas as combinações de datasets e protocolos do finetuning por época
-    finetune_metrics: dict                                                  #-> valores (média e desvio padrão) de todas as combinações de datasets e protocolos do finetuning
+    finetune_repetition_miou: dict                                          #-> miou de cada repetição
 
     model_name: str                                                         #-> nome do modelo a ser exibido
     pretrained_classes: int                                                 #-> número de classes usadas no pré-treino
@@ -137,13 +137,14 @@ class ModelInfo():
         '''carrega todos os dados para as respectivas variáveis'''
 
         self.finetune_dataframes = self._create_version_dataset_protocols_dictionary(self.versions, self.datasets, self.protocols, start_value= [])
-        self.finetune_metrics = self._create_version_dataset_protocols_dictionary(self.versions, self.datasets, self.protocols, start_value= {'mIoU': [], 'IoU': []})
+        self.finetune_repetition_miou = self._create_version_dataset_protocols_dictionary(self.versions, self.datasets, self.protocols, start_value= [])
+        self.finetune_miou = self._create_version_dataset_protocols_dictionary(self.versions, self.datasets, self.protocols, {'mean': None, 'std': None})
         self.pretrain_dataframe = {}
-        self.pretrain_acc_per_class = {}
+        self.pretrain_repetition_acc1 = {}
         self.pretrain_acc1 = {}
 
         for version in self.versions:
-            self.pretrain_acc_per_class[version] = {'mean': [], 'std': [], 'raw': []}
+            self.pretrain_repetition_acc1[version] = []
             self.pretrain_acc1[version] = None
             self.pretrain_dataframe[version] = []
 
@@ -157,8 +158,9 @@ class ModelInfo():
 
                     path = self.root_path / 'Train' / version / f'{repetition}' / self.pretrain_path / 'evaluation' / 'acc_per_class.npy'
                     print(f'model name: {self.model_name}, path: {path}')
-                    accs = np.load(path)
-                    self.pretrain_acc_per_class[version]['raw'].append(accs)
+                    accs = np.mean(np.load(path))
+                    print(f'model name: {self.model_name}, repetition: {repetition}, accs: {accs}')
+                    self.pretrain_repetition_acc1[version].append(accs)
                     
 
                 #--------------------------------lendo repetições do finetuning---------------------------------------------------------
@@ -169,29 +171,24 @@ class ModelInfo():
                         else:
                             finetune_path = self.root_path / 'Finetune' / version / f'{repetition}' / self.finetune_path[dataset][protocol]
 
+                        print(f'Repetition: {repetition}, Version: {version}, Dataset: {dataset}, Protocol: {protocol}')
+                        print(f'path: {finetune_path}')
                         self.finetune_dataframes[version][dataset][protocol].append(self._read_csv(finetune_path / 'metrics.csv', ['train_loss', 'val_loss']))
 
                         finetune_yaml_path = finetune_path / 'metrics.yaml' 
                         with open(finetune_yaml_path, 'r') as file:
                             data = yaml.safe_load(file)
-                            self.finetune_metrics[version][dataset][protocol]['mIoU'].append(data['mIoU'])
-                            self.finetune_metrics[version][dataset][protocol]['IoU'].append(data['IoU'])
+                            self.finetune_repetition_miou[version][dataset][protocol].append(data['mIoU'])
                     
 
             if not self.scratch:
                 #----------------------------------------agregando repetições do pré-treino----------------------------------------------
-                mean_accs_per_class = np.mean(self.pretrain_acc_per_class[version]['raw'], axis= 0)
-                std_accs_per_class = np.std(self.pretrain_acc_per_class[version]['raw'], axis= 0)
-                
-                self.pretrain_acc_per_class[version]['mean'] = mean_accs_per_class
-                self.pretrain_acc_per_class[version]['std'] = std_accs_per_class
-
-                mean_accs_per_repetition = np.mean(self.pretrain_acc_per_class[version]['raw'], axis= 1)
-
                 self.pretrain_acc1[version] = {
-                    'mean': np.mean(mean_accs_per_repetition),
-                    'std': np.std(mean_accs_per_repetition)
+                    'mean': np.mean(self.pretrain_repetition_acc1[version]),
+                    'std': np.std(self.pretrain_repetition_acc1[version])
                 }
+
+                self.pretrain_repetition_acc1[version] = np.array(self.pretrain_repetition_acc1[version])
 
                 self.pretrain_dataframe[version] = pd.concat(self.pretrain_dataframe[version])
                 self.pretrain_dataframe[version] = self.pretrain_dataframe[version].groupby('step').agg(
@@ -219,16 +216,9 @@ class ModelInfo():
                         std_train_loss = ('train_loss', 'std')
                     ).reset_index()
 
-                    miou_mean = np.mean(self.finetune_metrics[version][dataset][protocol]['mIoU'])
-                    miou_std = np.std(self.finetune_metrics[version][dataset][protocol]['mIoU'])
-
-                    iou_mean = np.mean(self.finetune_metrics[version][dataset][protocol]['IoU'], axis= 0)
-                    iou_std = np.std(self.finetune_metrics[version][dataset][protocol]['IoU'], axis= 0)
-
-                    self.finetune_metrics[version][dataset][protocol] = {
-                        'mIoU': {'mean': miou_mean, 'std': miou_std},
-                        'IoU': {'mean': iou_mean, 'std': iou_std}
-                    }
+                    self.finetune_repetition_miou[version][dataset][protocol] = np.array(self.finetune_repetition_miou[version][dataset][protocol])
+                    self.finetune_miou[version][dataset][protocol]['mean'] = np.mean(self.finetune_repetition_miou[version][dataset][protocol])
+                    self.finetune_miou[version][dataset][protocol]['std'] = np.std(self.finetune_repetition_miou[version][dataset][protocol])
         return
     
     def get_pretrain_dataframe(self, version) -> pd.DataFrame:
@@ -239,15 +229,17 @@ class ModelInfo():
     
     def get_pretrain_top1acc(self, version) -> tuple[float, float]:
         return (self.pretrain_acc1[version]['mean'], self.pretrain_acc1[version]['std'])
-    
+
+    def get_pretrain_repetition_top1acc(self, version) -> np.array:
+        return self.pretrain_repetition_acc1[version]
+
     def get_finetune_dataframe(self, version: str, dataset: str, protocol: str) -> pd.DataFrame:
         return self.finetune_dataframes[version][dataset][protocol]
 
     def get_finetune_miou(self, version: str, dataset: str, protocol: str) -> tuple[float, float]:
         '''return (mean, std) for desired dataset + protocol'''
-        data = self.finetune_metrics[version][dataset][protocol]['mIoU']
+        data = self.finetune_metrics[version][dataset][protocol]
         return (data['mean'], data['std'])
 
-    def get_class_iou(self,version: str,  dataset: str, protocol: str) -> tuple[list[float], list[float]]:
-        data = self.finetune_metrics[version][dataset][protocol]['IoU']
-        return (data['mean'], data['std'])
+    def get_finetune_repetition_miou(self, version: str, dataset: str, protocol: str) -> np.array:
+        return self.finetune_repetition_miou
