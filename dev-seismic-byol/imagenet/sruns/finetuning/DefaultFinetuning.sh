@@ -11,10 +11,10 @@ ERROR_FILE="/petrobr/parceirosbr/home/joao.frare/workspace/spfm/Seismic-Byol/dev
 #80 9
 
 repetition=(0 1 2)
-finetune_dataset=(seam_ai_N)
-protocol=(full_finetuning)
-version=(traditional modern)
-num_classes=(477 200 80 9)
+finetune_dataset=(f3_N)
+protocol=(full_finetuning linear_readout)
+version=(traditional)
+num_classes=(1000 500 250 125)
 red_mode=default
 
 for n in "${num_classes[@]}"; do
@@ -99,7 +99,11 @@ if [ \$STATUS -ne 0 ]; then
     (
         flock -x 200
 
-        echo "JOB_ID=\$SLURM_JOB_ID | EXIT_CODE=\$STATUS | FLAGS=$FLAGS | DATE=\$(date)"
+        printf 'JOB_ID=%s | EXIT_CODE=%s | FLAGS=%s | DATE=%s\n' \
+            "\$SLURM_JOB_ID" \
+            "\$STATUS" \
+            "$FLAGS" \
+            "\$(date)" >> "$ERROR_FILE"
 
     ) 200>"${ERROR_FILE}.lock"
 

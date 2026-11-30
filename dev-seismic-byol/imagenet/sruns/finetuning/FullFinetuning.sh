@@ -8,9 +8,9 @@ WORKSPACE="/petrobr/parceirosbr/home/joao.frare/workspace"
 export SIF="/petrobr/parceirosbr/spfm/singularity/arm64/deeprock/ngc/MINERVA_v0_3_9-beta-SPINN_v0_0_1.sif"
 
 repetition=(0 1 2)
-finetune_dataset=(f3_N seam_ai_N)
-protocol=(full_finetuning)
-version=(modern traditional)
+finetune_dataset=(f3_N)
+protocol=(full_finetuning linear_readout)
+version=(traditional modern)
 red_mode=full
 
 for v in "${version[@]}"; do
