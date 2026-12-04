@@ -1,6 +1,7 @@
 from metrics import Metrics
 from modelInfo import ModelInfo
 from pathlib import Path
+import os 
 ROOT = Path('/petrobr/parceirosbr/spfm/joao.frare/logs+checkpoints_imagenet')
 SAVE_PRETRAIN_PATH = Path('data/pretrain')
 SAVE_FINETUNE_PATH = Path('data/finetune')
@@ -101,16 +102,16 @@ versions = ['traditional', 'modern']
 
 scratch_baseline = ModelInfo(ROOT, scratch= True, datasets= datasets, protocols= protocols)
 default_metrics = build_default_metrics(root_path= ROOT, datasets= datasets, protocols= protocols)
-taxonomic_metrics = build_taxonomic_metrics(root_path= ROOT, datasets= datasets, protocols= protocols)
-
 
 #-----------------------------------------------------------------------pré-treino--------------------------------------------
 pretrain_infos = build_infos(versions)
 for version in versions:
         PRETRAIN_SAVE = SAVE_PRETRAIN_PATH / version 
+        os.makedirs(PRETRAIN_SAVE, exist_ok= True)
+
         df_abs_mean, df_abs_std = default_metrics.build_default_dataframe(version, False, True)
         df_rel_mean, df_rel_std = default_metrics.build_default_dataframe(version, True, True)
-        default_metrics.plot_baseline_relative_metric(True, version, save_path= PRETRAIN_SAVE/ 'relative.png')
+        default_metrics.plot_baseline_relative_metric(True, version, None, None, save_path= PRETRAIN_SAVE/'relative.png')
         default_metrics.plot_heatmap(df_abs_mean, df_abs_std, 'absolute_metrics', PRETRAIN_SAVE)
         default_metrics.plot_heatmap(df_rel_mean, df_rel_std, 'relative_metrics', PRETRAIN_SAVE)
         
@@ -120,19 +121,18 @@ for version in versions:
 
 #------------------------------------------------------------------finetune-------------------------------------------------------
 default_metrics += scratch_baseline
-taxonomic_metrics += scratch_baseline
 for dataset in datasets:
         for protocol in protocols:
                 for version in versions:
-                        FINETUNE_SAVE = SAVE_FINETUNE_PATH / dataset / protocol
+                        FINETUNE_SAVE = SAVE_FINETUNE_PATH / version / dataset / protocol
+                        os.makedirs(FINETUNE_SAVE, exist_ok= True)
+
                         df_abs_mean, df_abs_std = default_metrics.build_default_dataframe(version, False, False, dataset, protocol)
                         df_rel_mean, df_rel_std = default_metrics.build_default_dataframe(version, True, False, dataset, protocol)
                         default_metrics.plot_baseline_relative_metric(False, version, dataset, protocol, FINETUNE_SAVE / 'relative.png')
                         default_metrics.plot_heatmap(df_abs_mean, df_abs_std, 'absolute_metrics', FINETUNE_SAVE, False)
                         default_metrics.plot_heatmap(df_rel_mean, df_rel_std, 'relative_metrics', FINETUNE_SAVE, False)
 
-                        df = df.drop(columns= ['modern mean mIoU', 'traditional mean mIoU', 'modern std mIoU', 'traditional std mIoU'], axis= 1)
-                        df.to_csv(FINETUNE_SAVE / 'tax_models.txt')
                 
 
 

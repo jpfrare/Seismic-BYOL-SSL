@@ -9,6 +9,7 @@ import copy
 from modelInfo import ModelInfo
 import seaborn as sns
 from collections import defaultdict
+from matplotlib.lines import Line2D
 
 class Metrics():
     models: list[ModelInfo]
@@ -236,7 +237,7 @@ class Metrics():
         '''monta o heatmap para os experimentos default'''
 
         if relative:
-            baseline = next(model for model in self.models if model.model_name == 'full')
+            baseline = next(iter([model for model in self.models if model.reduction_mode == 'full']))
 
         if pretrain:
             models = [model for model in self.models if not (model.scratch)]
@@ -254,14 +255,14 @@ class Metrics():
                 mean, std = model.get_pretrain_top1acc(version)
 
                 if relative:
-                    difference = model.get_pretrain_repetition_top1acc() - baseline.get_pretrain_repetition_top1acc()
+                    difference = model.get_pretrain_repetition_top1acc(version) - baseline.get_pretrain_repetition_top1acc(version)
                     mean, std = np.mean(difference), np.std(difference, ddof= 1)
 
             else:
 
                 if relative:
-                    difference = model.get_finetune_repetition_miou(version, dataset, protocol)
-                    mean, std = np.mean(difference), np.mean(std, ddof= 1)
+                    difference = model.get_finetune_repetition_miou(version, dataset, protocol) - baseline.get_finetune_repetition_miou(version, dataset, protocol)
+                    mean, std = np.mean(difference), np.std(difference, ddof= 1)
 
                 mean, std = model.get_finetune_miou(version, dataset, protocol)
                 
@@ -425,184 +426,367 @@ class Metrics():
                 ans['scratch'] = mean_scratch
 
         return ans
-        
-    def plot_taxonomic_x_default(
-    self,
-    title: str,
-    save_path: Path,
-    tax_x_default: dict,
+
+    def plot_tax_x_default(
+    data: dict,
     pretrain: bool,
-    difference: bool
+    save_path: Path | None = None
     ):
+        plt.rcParams.update({
+            "font.family": "serif",
+            "font.serif": ["CMU Serif", "Computer Modern Roman", "DejaVu Serif"],
+            "mathtext.fontset": "cm",
+            "font.size": 6,
+            "axes.titlesize": 6,
+            "axes.labelsize": 6,
+            "xtick.labelsize": 6,
+            "ytick.labelsize": 6,
+            "legend.fontsize": 5.5,
+            "legend.title_fontsize": 5.5,
+        })
 
-        x = np.arange(len(tax_x_default['labels']))
-        width = 0.35
-        fig, ax = plt.subplots(figsize=(9,5))
+        width_pt = 180
+        width_in = width_pt / 72.0
+        height_in = width_in * 0.85
 
-        if not pretrain:
-            mean = tax_x_default['scratch']
-            ax.axhline(mean*100, color= 'black', linestyle= '--', linewidth= 1.0, label= 'Scratch Baseline')
+        labels = data['labels']
+        x = np.arange(len(labels))
+        bar_width = 0.34
 
-        error_style = dict(
-            lw=1,
-            capsize=4,
-            capthick=1,
-            ecolor="black"
+        fig, ax = plt.subplots(figsize=(width_in, height_in))
+
+        color_default = '#1f77b4'
+        color_tax = '#ff7f0e'
+
+        rects_default = ax.bar(
+            x - bar_width / 2,
+            data['default_mean'],
+            bar_width,
+            yerr=data['default_std'],
+            capsize=1.8,
+            error_kw={'linewidth': 0.8, 'color': '#333333'},
+            color=color_default,
+            alpha=0.9,
+            zorder=3
         )
 
-        bars_default = ax.bar(
-            x - width/2,
-            tax_x_default['default_mean'],
-            width,
-            yerr=tax_x_default['default_std'] if not difference else None,
-            color="#4C72B0",
-            label="Default",
-            error_kw=error_style,
+        rects_tax = ax.bar(
+            x + bar_width / 2,
+            data['taxonomic_mean'],
+            bar_width,
+            yerr=data['taxonomic_std'],
+            capsize=1.8,
+            error_kw={'linewidth': 0.8, 'color': '#333333'},
+            color=color_tax,
+            alpha=0.9,
+            zorder=3
         )
 
-        bars_tax = ax.bar(
-            x + width/2,
-            tax_x_default['taxonomic_mean'],
-            width,
-            yerr=tax_x_default['taxonomic_std'] if not difference else None,
-            color="#D67137",
-            label="Taxonomic",
-            error_kw=error_style,
-        )
+        # Rótulos numéricos acima das barras com a fonte reduzida (5.2)
+        for rects, stds in [(rects_default, data['default_std']), (rects_tax, data['taxonomic_std'])]:
+            for rect, std in zip(rects, stds):
+                height = rect.get_height()
+                ax.annotate(
+                    f'{height:.1f}',
+                    xy=(rect.get_x() + rect.get_width() / 2, height + std),
+                    xytext=(0, 1.5),
+                    textcoords='offset points',
+                    ha='center',
+                    va='bottom',
+                    fontsize=5.2,
+                    color='#333333',
+                    zorder=4
+                )
 
-        if difference:
-            ax.set_ylim(-50, 50)
-        else:
-            ax.set_ylim(0, 100)
+        # Linha do Random init. (caso exista no dicionário e não seja pretrain)
+        if not pretrain and 'scratch' in data:
+            # Garante que fique em porcentagem (0-100) caso get_tax_x_default retorne em [0, 1]
+            scratch_val = data['scratch'] * 100 if data['scratch'] <= 1.0 else data['scratch']
+            
+            ax.axhline(scratch_val, color='black', linestyle='--', linewidth=1.0, zorder=2)
+            ax.text(
+                0.98, scratch_val + 0.5,
+                f'Random init.: {scratch_val:.2f}%',
+                transform=ax.get_yaxis_transform(),
+                fontsize=5.2,
+                color='black',
+                va='bottom',
+                ha='right',
+                zorder=2
+            )
+
+        ax.set_xlabel('Pretrained Classes')
+        ax.set_ylabel('Top-1 Acc. (%)' if pretrain else 'mIoU (%)')
 
         ax.set_xticks(x)
-        ax.set_xticklabels(tax_x_default['labels'], fontsize=12)
+        ax.set_xticklabels(labels)
 
-        ax.set_xlabel(
-            "Number of Pretraining Classes",
-            fontsize=14,
+        # Legenda 100% horizontal, centralizada, sem borda e com marcador limpo
+        legend_handles = [
+            Line2D([], [], color='none', label='Mode:'),
+            Line2D([], [], color=color_default, marker='o', markersize=2.5, linestyle='None', label='Default'),
+            Line2D([], [], color=color_tax, marker='o', markersize=2.5, linestyle='None', label='Taxonomic'),
+        ]
+
+        leg = ax.legend(
+            handles=legend_handles,
+            loc='lower center',
+            bbox_to_anchor=(0.5, 1.01),
+            ncol=len(legend_handles),
+            columnspacing=0.8,
+            handletextpad=0.2,
+            handlelength=0.8,
+            borderpad=0.0,
+            frameon=False
         )
+        leg.legend_handles[0].set_visible(False)
+        leg.get_texts()[0].set_x(-8)
 
-        ax.set_ylabel(
-            "Top-1 Accuracy (%)" if pretrain else "mIoU (%)",
-            fontsize=14,
-        )
+        # Respiro no topo para os números acima das barras não encostarem na borda
+        ymin, ymax = ax.get_ylim()
+        ax.set_ylim(ymin, ymax * 1.12)
 
-        ax.tick_params(axis="y", labelsize=12)
+        ax.grid(axis='y', alpha=0.2, linewidth=0.5, zorder=0)
 
-        ax.grid(
-            axis="y",
-            linestyle="--",
-            alpha=0.25,
-        )
+        plt.tight_layout(pad=0.1)
 
-        ax.spines["top"].set_visible(False)
-        ax.spines["right"].set_visible(False)
+        if save_path is not None:
+            plt.savefig(save_path, dpi=300, bbox_inches='tight', pad_inches=0.02)
+        plt.close(fig)
+        
+    def plot_baseline_relative_metric(
+        self, 
+        pretrain: bool, 
+        version: str, 
+        dataset: str | None, 
+        protocol: str | None, 
+        save_path: Path, 
+        num_classes_used = [1000, 500, 250, 125]
+    ):
+        plt.rcParams.update({
+            "font.family": "serif",
+            "font.serif": ["CMU Serif", "Computer Modern Roman", "DejaVu Serif"],
+            "mathtext.fontset": "cm",
+            "font.size": 6,
+            "axes.titlesize": 6,
+            "axes.labelsize": 6,
+            "xtick.labelsize": 6,
+            "ytick.labelsize": 6,
+            "legend.fontsize": 5.5,
+            "legend.title_fontsize": 5.5,
+        })
 
-        ax.legend(
-            frameon=False,
-            fontsize=12,
-            loc="best",
-        )
+        width_pt = 180
+        width_in = width_pt / 72.0
+        height_in = width_in * 0.85
 
-        plt.tight_layout()
-        self._save_plot(
-            fig,
-            f"{title}.png",
-            save_path,
-        )
-
-    def plot_baseline_relative_metric(self, pretrain: bool, version: str, dataset: str | None, protocol: str | None, save_path: Path, num_classes_used = [1000, 500, 250, 125]):
         baseline = next(
-        model for model in self.models
-        if model.reduction_mode == 'full'
-    )
+            model for model in self.models
+            if model.reduction_mode == 'full'
+        )
 
-        baseline_repetitions = baseline.get_pretrain_repetition_top1acc(version)
+        baseline_repetitions = (
+            100 * baseline.get_pretrain_repetition_top1acc(version) 
+            if pretrain 
+            else 100 * baseline.get_finetune_repetition_miou(version, dataset, protocol)
+        )
+        baseline_raw_mean = np.mean(baseline_repetitions)
 
-        fig, ax = plt.subplots(figsize=(9, 5))
+        # 1. Coleta todos os dados primeiro para avaliar o nível de ruído/sobreposição
+        series_data = []
+        all_lows, all_highs = [0.0], [0.0]
 
         for num_classes in num_classes_used:
-
-            # Seleciona apenas experimentos default dessa quantidade de classes
             models = [
                 model for model in self.models
                 if model.reduction_mode == 'default'
                 and model.pretrained_classes == num_classes
             ]
-
-            # Ordena pelo número REAL de imagens
             models.sort(key=lambda model: model.pretrained_images)
 
             if not models:
                 continue
 
-            x = []
-            means = []
-            stds = []
-            raw_accs = []
-
+            x, means, stds, raw_accs = [], [], [], []
             for model in models:
-                repetitions = model.get_pretrain_repetition_top1acc(version) if pretrain else model.get_finetune_repetition_miou(version, dataset, protocol)
-
-                # Diferença pareada em relação ao baseline
+                repetitions = (
+                    model.get_pretrain_repetition_top1acc(version) 
+                    if pretrain 
+                    else model.get_finetune_repetition_miou(version, dataset, protocol)
+                )
+                repetitions *= 100
                 differences = repetitions - baseline_repetitions
 
                 x.append(model.pretrained_images)
                 means.append(np.mean(differences))
                 stds.append(np.std(differences, ddof=1))
-
-                # Acurácia absoluta para o rótulo do último ponto
                 raw_accs.append(np.mean(repetitions))
 
-            x = np.array(x)
-            means = np.array(means)
-            stds = np.array(stds)
+            x, means, stds = np.array(x), np.array(means), np.array(stds)
+            all_lows.extend(means - stds)
+            all_highs.extend(means + stds)
+            series_data.append({
+                'num_classes': num_classes,
+                'x': x,
+                'means': means,
+                'stds': stds,
+                'last_raw': raw_accs[-1]
+            })
 
-            ax.errorbar(
-                x,
-                means,
-                yerr=stds,
-                marker='o',
-                capsize=3,
-                linewidth=1.8,
-                label=f'{num_classes} classes'
+        # Calcula o índice de poluição visual (tamanho médio do desvio padrão vs. amplitude total do eixo Y)
+        y_span = max(all_highs) - min(all_lows)
+        mean_std = np.mean([np.mean(s['stds']) for s in series_data]) if series_data else 0
+        is_cluttered = (mean_std / y_span) > 0.12 if y_span > 0 else False
+
+        fig, ax = plt.subplots(figsize=(width_in, height_in))
+
+        # Linha horizontal discreta no zero
+        ax.axhline(0, color='#555555', linestyle='-', linewidth=0.8, alpha=0.65, zorder=1)
+
+        legend_handles = [Line2D([], [], color='none', label='Classes:')]
+        end_annotations = []
+
+        # 2. Plota usando errorbar (se limpo) ou fill_between (se muito sobreposto)
+        for s in series_data:
+            if is_cluttered:
+                line, = ax.plot(
+                    s['x'], s['means'],
+                    marker='o', markersize=2.5, linewidth=1.1, zorder=3
+                )
+                line_color = line.get_color()
+                ax.fill_between(
+                    s['x'], s['means'] - s['stds'], s['means'] + s['stds'],
+                    color=line_color, alpha=0.14, linewidth=0, zorder=2
+                )
+            else:
+                eb = ax.errorbar(
+                    s['x'], s['means'], yerr=s['stds'],
+                    marker='o', markersize=2.5, capsize=1.8, linewidth=1.0, zorder=3
+                )
+                line_color = eb[0].get_color()
+
+            legend_handles.append(
+                Line2D([], [], color=line_color, marker='o', markersize=2.5, linestyle='None', label=f"{s['num_classes']}")
             )
 
-            # Rótulo da acurácia absoluta no último ponto
+            end_annotations.append({
+                'x': s['x'][-1],
+                'y': s['means'][-1],
+                'text': f"{s['last_raw']:.2f}%",
+                'color': line_color
+            })
+
+        # Configura escalas e limites antes de resolver colisões de texto
+        ax.set_xscale('log')
+        ax.set_xticks([20_000, 40_000, 80_000, 160_000, 320_000, 640_000, 1_280_000])
+        ax.set_xticklabels(['20k', '40k', '80k', '160k', '320k', '640k', '1.28M'], rotation=30)
+        ax.set_xlim(15_000, 2_800_000)
+
+        y_margin = max(0.08 * y_span, 0.4)
+        ax.set_ylim(min(all_lows) - y_margin, max(all_highs) + y_margin)
+        ymin, ymax = ax.get_ylim()
+        total_y = ymax - ymin
+
+        # 3. Anti-colisão automático para os rótulos percentuais finais (empilha verticalmente se estiverem perto)
+        end_annotations.sort(key=lambda item: item['y'])
+        min_gap_y = total_y * 0.065  # Espaçamento mínimo proporcional à altura do gráfico
+
+        adjusted_ys = [item['y'] for item in end_annotations]
+        for i in range(1, len(adjusted_ys)):
+            if adjusted_ys[i] - adjusted_ys[i - 1] < min_gap_y:
+                adjusted_ys[i] = adjusted_ys[i - 1] + min_gap_y
+
+        for item, adj_y in zip(end_annotations, adjusted_ys):
             ax.annotate(
-                f'{raw_accs[-1]:.2f}%',
-                (x[-1], means[-1]),
-                xytext=(5, 5),
-                textcoords='offset points',
-                fontsize=8
+                item['text'],
+                xy=(item['x'], item['y']),
+                xytext=(item['x'] * 1.12, adj_y),
+                fontsize=4.6,
+                fontweight='bold',
+                color=item['color'],
+                va='center',
+                ha='left',
+                zorder=4
             )
 
+        # 4. Baseline sempre acima da linha do zero, com offset proporcional à escala do gráfico
+        ax.text(
+            0.98, total_y * 0.015, 
+            f'Baseline: {baseline_raw_mean:.2f}%', 
+            transform=ax.get_yaxis_transform(),
+            fontsize=5.2,
+            color='#444444',
+            va='bottom',
+            ha='right',
+            zorder=2
+        )
+
+        # 5. Posicionamento adaptativo do Random init. (escolhe o lado com menos curvas por perto)
         if not pretrain:
             scratch = next(model for model in self.models if model.model_name == 'Scratch')
-            miou_repetitions = scratch.get_finetune_repetition_miou(version, dataset, protocol)
-            differences = miou_repetitions - baseline_repetitions
+            miou_repetitions = 100 * scratch.get_finetune_repetition_miou(version, dataset, protocol)
+            mean_diff = np.mean(miou_repetitions - baseline_repetitions)
+            raw_scratch_mean = np.mean(miou_repetitions)
 
-            mean = np.mean(differences)
-            ax.axhline(mean, color= 'black', linestyle= '--', linewidth= 1.5, label='Scratch')
+            # Garante que a linha do scratch caiba no eixo Y
+            if mean_diff < ymin + total_y * 0.05:
+                ax.set_ylim(mean_diff - total_y * 0.12, ymax)
+                ymin, ymax = ax.get_ylim()
+                total_y = ymax - ymin
 
-        ax.set_xlabel('Number of Pretrained Images')
-        ax.set_ylabel('Top-1 Accuracy Diff (pp)') if pretrain else ax.set_ylabel('mIoU Diff (pp)')
-        ax.set_title(f'{version.capitalize()} Pre-training')
-        ax.legend(title='Number of Classes')
+            ax.axhline(mean_diff, color='black', linestyle='--', linewidth=1.0, zorder=2)
 
-        ax.set_xscale('log')
-        ax.set_xticks([20_000, 40_000, 80_000, 160_000,
-                    320_000, 640_000, 1_280_000])
-        ax.set_xticklabels(['20k', '40k', '80k', '160k',
-                            '320k', '640k', '1.28M'])
+            # Mede a distância mínima das curvas na esquerda vs. direita para escolher onde por o texto
+            left_dist = min(abs(s['means'][0] - mean_diff) for s in series_data)
+            right_dist = min(abs(s['means'][-1] - mean_diff) for s in series_data)
+            
+            if right_dist > left_dist * 1.2:
+                x_pos, h_align = 0.98, 'right'
+            else:
+                x_pos, h_align = 0.02, 'left'
 
-        ax.grid(alpha=0.25)
+            # Decide se coloca o texto acima ou abaixo da linha tracejada
+            place_below = (mean_diff - ymin) > total_y * 0.12 and any(
+                0 < (s['means'][0 if h_align == 'left' else -1] - mean_diff) < total_y * 0.12
+                for s in series_data
+            )
+            y_pos = mean_diff - (total_y * 0.015) if place_below else mean_diff + (total_y * 0.015)
+            v_align = 'top' if place_below else 'bottom'
 
-        plt.tight_layout()
+            ax.text(
+                x_pos, y_pos, 
+                f'Random init.: {raw_scratch_mean:.2f}%', 
+                transform=ax.get_yaxis_transform(),
+                fontsize=5.2,
+                color='black',
+                va=v_align,
+                ha=h_align,
+                zorder=2
+            )
+
+        ax.set_xlabel('Pretrained Images')
+        ax.set_ylabel('Top-1 Acc. Diff (pp)' if pretrain else 'mIoU Diff (pp)')
+
+        leg = ax.legend(
+            handles=legend_handles,
+            loc='lower center',
+            bbox_to_anchor=(0.5, 1.01),
+            ncol=len(legend_handles),
+            columnspacing=0.6,
+            handletextpad=0.2,
+            handlelength=0.8,
+            borderpad=0.0,
+            frameon=False
+        )
+        leg.legend_handles[0].set_visible(False)
+        leg.get_texts()[0].set_x(-8)
+
+        ax.grid(alpha=0.2, linewidth=0.5, zorder=0)
+        plt.tight_layout(pad=0.1)
 
         if save_path is not None:
-            plt.savefig(save_path, dpi=300, bbox_inches='tight')
-        
+            plt.savefig(save_path, dpi=300, bbox_inches='tight', pad_inches=0.02)
+        plt.close(fig)
 
+        
 

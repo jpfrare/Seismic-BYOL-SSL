@@ -91,7 +91,7 @@ class TrainOrganizer():
 
         # Inconsistência 2: Se ele está no modo 'taxonomic', não faz sentido alterar limites numéricos/aleatórios
         elif self.args.reduction_mode == 'taxonomic':
-            if self.args.num_classes != 1000 or self.args.per_class != 1300:
+            if self.args.per_class != 1300:
                 self.parser.error(
                     "Inconsistência! No modo 'taxonomic', a redução é feita via árvore do WordNet. Os argumentos --num_classes e --per_class não devem ser alterados.")
             if self.args.level < 0 or self.args.level > 10:

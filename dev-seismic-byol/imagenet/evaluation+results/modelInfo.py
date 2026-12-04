@@ -238,8 +238,8 @@ class ModelInfo():
 
     def get_finetune_miou(self, version: str, dataset: str, protocol: str) -> tuple[float, float]:
         '''return (mean, std) for desired dataset + protocol'''
-        data = self.finetune_metrics[version][dataset][protocol]
+        data = self.finetune_miou[version][dataset][protocol]
         return (data['mean'], data['std'])
 
     def get_finetune_repetition_miou(self, version: str, dataset: str, protocol: str) -> np.array:
-        return self.finetune_repetition_miou
+        return self.finetune_repetition_miou[version][dataset][protocol]
