@@ -362,7 +362,7 @@ class Metrics():
         print(df_dict.keys())
         return pd.DataFrame(df_dict)
 
-    def get_tax_x_default(self, version: str, dataset: str| None, protocol: str | None, pretrain: bool) -> dict:
+    def get_tax_x_default(self, version: str, dataset: str | None, protocol: str | None, pretrain: bool) -> dict:
         '''retorna um dicionário contendo a média e desvio padrão para a configuração taxonomica, default e scratch respectiva
         o valor no indice i se refere ao número de classes contido em labels[i]'''
 
@@ -372,7 +372,6 @@ class Metrics():
         labels = []
 
         for c in classes:
-
             default_model = next(
                 (
                     m for m in self.models
@@ -399,7 +398,6 @@ class Metrics():
                 if pretrain
                 else default_model.get_finetune_miou(version, dataset, protocol)
             )
-
             default_mean.append(mean * 100)
             default_std.append(std * 100)
 
@@ -408,29 +406,37 @@ class Metrics():
                 if pretrain
                 else tax_model.get_finetune_miou(version, dataset, protocol)
             )
-
             tax_mean.append(mean * 100)
             tax_std.append(std * 100)
 
             labels.append(str(c))
 
-            ans = {'default_mean': np.array(default_mean),
-                   'default_std': np.array(default_std),
-                   'taxonomic_mean':  np.array(tax_mean), 
-                   'taxonomic_std': np.array(tax_std), 
-                   'labels': np.array(labels)}
+        ans = {
+            'default_mean': np.array(default_mean),
+            'default_std': np.array(default_std),
+            'taxonomic_mean': np.array(tax_mean),
+            'taxonomic_std': np.array(tax_std),
+            'labels': np.array(labels),
+        }
 
-            if not pretrain:
-                scratch_model= next((model for model in self.models if model.scratch), None)
+        if not pretrain:
+            scratch_model = next((model for model in self.models if model.scratch), None)
+            if scratch_model is not None:
                 mean_scratch, _ = scratch_model.get_finetune_miou(version, dataset, protocol)
-                ans['scratch'] = mean_scratch
+                ans['scratch'] = mean_scratch * 100 if mean_scratch <= 1.0 else mean_scratch
 
         return ans
 
-    def plot_tax_x_default(
-    data: dict,
+
+    def plot_tax_x_default_comparison(
+    self,
+    filename: str,
     pretrain: bool,
-    save_path: Path | None = None
+    dataset: str | None,
+    protocol: str | None,
+    save_path: Path | None = None,
+    versions: tuple[str, str] = ('modern', 'traditional'),  # Modern à esquerda, Traditional à direita
+    ylim: tuple[float, float] | None = None,
     ):
         plt.rcParams.update({
             "font.family": "serif",
@@ -445,123 +451,183 @@ class Metrics():
             "legend.title_fontsize": 5.5,
         })
 
-        width_pt = 180
-        width_in = width_pt / 72.0
-        height_in = width_in * 0.85
+        single_width_pt = 180
+        width_in = (single_width_pt * 2) / 72.0
+        height_in = (single_width_pt / 72.0) * 0.85
 
-        labels = data['labels']
-        x = np.arange(len(labels))
+        # 1. Coleta os dados das duas versões via get_tax_x_default
+        payloads = {
+            ver: self.get_tax_x_default(ver, dataset, protocol, pretrain)
+            for ver in versions
+        }
+
+        # Verifica se há valor de scratch e se é igual nos dois subplots
+        scratch_vals = [
+            payloads[ver]['scratch']
+            for ver in versions
+            if not pretrain and 'scratch' in payloads[ver]
+        ]
+        shared_scratch = (
+            scratch_vals[0]
+            if len(scratch_vals) == len(versions) and np.allclose(scratch_vals, scratch_vals[0])
+            else None
+        )
+
+        # Calcula o ylim global compartilhado
+        if ylim is not None:
+            final_ylim = ylim
+        else:
+            all_highs = []
+            all_lows = []
+            for data in payloads.values():
+                all_highs.extend(data['default_mean'] + data['default_std'])
+                all_highs.extend(data['taxonomic_mean'] + data['taxonomic_std'])
+                all_lows.extend(data['default_mean'] - data['default_std'])
+                all_lows.extend(data['taxonomic_mean'] - data['taxonomic_std'])
+                if not pretrain and 'scratch' in data:
+                    all_lows.append(data['scratch'])
+
+            ymin = min(0.0, min(all_lows) * 0.9)
+            ymax = max(all_highs) * 1.12
+            final_ylim = (ymin, ymax)
+
+        # 2. Cria figura 1x2 com eixo Y compartilhado
+        fig, axes = plt.subplots(
+            1, 2,
+            figsize=(width_in, height_in),
+            sharey=True,
+            gridspec_kw={'wspace': 0.06}
+        )
+
+        color_default = "#BE3DEC"  # Azul royal intenso
+        color_tax = "#DE733A"      # Laranja queimado vibrante
         bar_width = 0.34
 
-        fig, ax = plt.subplots(figsize=(width_in, height_in))
+        # 3. Plota cada subplot (sem título)
+        for ax, ver in zip(axes, versions):
+            data = payloads[ver]
+            labels = data['labels']
+            x = np.arange(len(labels))
 
-        color_default = '#1f77b4'
-        color_tax = '#ff7f0e'
-
-        rects_default = ax.bar(
-            x - bar_width / 2,
-            data['default_mean'],
-            bar_width,
-            yerr=data['default_std'],
-            capsize=1.8,
-            error_kw={'linewidth': 0.8, 'color': '#333333'},
-            color=color_default,
-            alpha=0.9,
-            zorder=3
-        )
-
-        rects_tax = ax.bar(
-            x + bar_width / 2,
-            data['taxonomic_mean'],
-            bar_width,
-            yerr=data['taxonomic_std'],
-            capsize=1.8,
-            error_kw={'linewidth': 0.8, 'color': '#333333'},
-            color=color_tax,
-            alpha=0.9,
-            zorder=3
-        )
-
-        # Rótulos numéricos acima das barras com a fonte reduzida (5.2)
-        for rects, stds in [(rects_default, data['default_std']), (rects_tax, data['taxonomic_std'])]:
-            for rect, std in zip(rects, stds):
-                height = rect.get_height()
-                ax.annotate(
-                    f'{height:.1f}',
-                    xy=(rect.get_x() + rect.get_width() / 2, height + std),
-                    xytext=(0, 1.5),
-                    textcoords='offset points',
-                    ha='center',
-                    va='bottom',
-                    fontsize=5.2,
-                    color='#333333',
-                    zorder=4
-                )
-
-        # Linha do Random init. (caso exista no dicionário e não seja pretrain)
-        if not pretrain and 'scratch' in data:
-            # Garante que fique em porcentagem (0-100) caso get_tax_x_default retorne em [0, 1]
-            scratch_val = data['scratch'] * 100 if data['scratch'] <= 1.0 else data['scratch']
-            
-            ax.axhline(scratch_val, color='black', linestyle='--', linewidth=1.0, zorder=2)
-            ax.text(
-                0.98, scratch_val + 0.5,
-                f'Random init.: {scratch_val:.2f}%',
-                transform=ax.get_yaxis_transform(),
-                fontsize=5.2,
-                color='black',
-                va='bottom',
-                ha='right',
-                zorder=2
+            rects_default = ax.bar(
+                x - bar_width / 2,
+                data['default_mean'],
+                bar_width,
+                yerr=data['default_std'],
+                capsize=1.8,
+                error_kw={'linewidth': 0.8, 'color': '#333333'},
+                color=color_default,
+                alpha=0.9,
+                zorder=3
             )
 
-        ax.set_xlabel('Pretrained Classes')
-        ax.set_ylabel('Top-1 Acc. (%)' if pretrain else 'mIoU (%)')
+            rects_tax = ax.bar(
+                x + bar_width / 2,
+                data['taxonomic_mean'],
+                bar_width,
+                yerr=data['taxonomic_std'],
+                capsize=1.8,
+                error_kw={'linewidth': 0.8, 'color': '#333333'},
+                color=color_tax,
+                alpha=0.9,
+                zorder=3
+            )
 
-        ax.set_xticks(x)
-        ax.set_xticklabels(labels)
+            # Rótulos numéricos acima das barras
+            for rects, stds in [(rects_default, data['default_std']), (rects_tax, data['taxonomic_std'])]:
+                for rect, std in zip(rects, stds):
+                    height = rect.get_height()
+                    ax.annotate(
+                        f'{height:.1f}',
+                        xy=(rect.get_x() + rect.get_width() / 2, height + std),
+                        xytext=(0, 1.5),
+                        textcoords='offset points',
+                        ha='center',
+                        va='bottom',
+                        fontsize=4.8,
+                        color='#333333',
+                        zorder=4
+                    )
 
-        # Legenda 100% horizontal, centralizada, sem borda e com marcador limpo
+            # Linha tracejada do Random init.
+            if not pretrain and 'scratch' in data:
+                scratch_val = data['scratch']
+                ax.axhline(scratch_val, color='black', linestyle='--', linewidth=1.0, zorder=2)
+
+                # Só cria caixinha local se os valores diferirem entre os painéis
+                if shared_scratch is None:
+                    ref_handles = [
+                        Line2D([], [], color='black', linestyle='--', linewidth=1.0,
+                            label=f'Random init.: {scratch_val:.2f}%')
+                    ]
+                    ax.legend(
+                        handles=ref_handles,
+                        loc='lower right',
+                        fontsize=4.8,
+                        handlelength=1.4,
+                        handletextpad=0.4,
+                        borderpad=0.3,
+                        frameon=True,
+                        facecolor='white',
+                        framealpha=0.85,
+                        edgecolor='#cccccc'
+                    )
+
+            ax.set_xlabel('Pretrained Classes')
+            ax.set_xticks(x)
+            ax.set_xticklabels(labels)
+            ax.set_ylim(final_ylim)
+            ax.grid(axis='y', alpha=0.2, linewidth=0.5, zorder=0)
+
+        axes[0].set_ylabel('Top-1 Acc. (%)' if pretrain else 'mIoU (%)')
+
+        # Legenda global centralizada acima dos dois subplots em uma linha só
         legend_handles = [
             Line2D([], [], color='none', label='Mode:'),
             Line2D([], [], color=color_default, marker='o', markersize=2.5, linestyle='None', label='Default'),
             Line2D([], [], color=color_tax, marker='o', markersize=2.5, linestyle='None', label='Taxonomic'),
         ]
 
-        leg = ax.legend(
+        if shared_scratch is not None:
+            legend_handles.append(
+                Line2D([], [], color='black', linestyle='--', linewidth=1.0,
+                    label=f'Random init.: {shared_scratch:.2f}%')
+            )
+
+        leg = fig.legend(
             handles=legend_handles,
             loc='lower center',
-            bbox_to_anchor=(0.5, 1.01),
+            bbox_to_anchor=(0.5, 0.90),
             ncol=len(legend_handles),
-            columnspacing=0.8,
-            handletextpad=0.2,
-            handlelength=0.8,
+            columnspacing=0.9,
+            handletextpad=0.3,
+            handlelength=1.1,
             borderpad=0.0,
             frameon=False
         )
         leg.legend_handles[0].set_visible(False)
         leg.get_texts()[0].set_x(-8)
 
-        # Respiro no topo para os números acima das barras não encostarem na borda
-        ymin, ymax = ax.get_ylim()
-        ax.set_ylim(ymin, ymax * 1.12)
-
-        ax.grid(axis='y', alpha=0.2, linewidth=0.5, zorder=0)
-
-        plt.tight_layout(pad=0.1)
-
         if save_path is not None:
-            plt.savefig(save_path, dpi=300, bbox_inches='tight', pad_inches=0.02)
+            plt.savefig(
+                save_path / filename,
+                dpi=300,
+                bbox_inches='tight',
+                bbox_extra_artists=(leg,),
+                pad_inches=0.03
+            )
         plt.close(fig)
         
-    def plot_baseline_relative_metric(
-        self, 
-        pretrain: bool, 
-        version: str, 
-        dataset: str | None, 
-        protocol: str | None, 
-        save_path: Path, 
-        num_classes_used = [1000, 500, 250, 125]
+    def plot_baseline_relative_metric_comparison(
+        self,
+        filename: str,
+        pretrain: bool,
+        dataset: str | None,
+        protocol: str | None,
+        save_path: Path,
+        versions: tuple[str, str] = ('modern', 'traditional'),
+        num_classes_used = [1000, 500, 250, 125],
+        ylim: tuple[float, float] | None = None,
     ):
         plt.rcParams.update({
             "font.family": "serif",
@@ -576,216 +642,281 @@ class Metrics():
             "legend.title_fontsize": 5.5,
         })
 
-        width_pt = 180
-        width_in = width_pt / 72.0
-        height_in = width_in * 0.85
+        # Largura dobrada para os dois subplots lado a lado (360pt), mantendo a altura proporcional a 180pt
+        single_width_pt = 180
+        width_in = (single_width_pt * 2) / 72.0
+        height_in = (single_width_pt / 72.0) * 0.85
 
         baseline = next(
             model for model in self.models
             if model.reduction_mode == 'full'
         )
 
-        baseline_repetitions = (
-            100 * baseline.get_pretrain_repetition_top1acc(version) 
-            if pretrain 
-            else 100 * baseline.get_finetune_repetition_miou(version, dataset, protocol)
+        # 1. Coleta os dados das duas versões primeiro para calcular o ylim global compartilhado
+        versions_payload = {}
+        global_lows, global_highs = [0.0], [0.0]
+
+        for ver in versions:
+            baseline_repetitions = (
+                100 * baseline.get_pretrain_repetition_top1acc(ver)
+                if pretrain
+                else 100 * baseline.get_finetune_repetition_miou(ver, dataset, protocol)
+            )
+            baseline_raw_mean = np.mean(baseline_repetitions)
+
+            series_data = []
+            for num_classes in num_classes_used:
+                models = [
+                    model for model in self.models
+                    if model.reduction_mode == 'default'
+                    and model.pretrained_classes == num_classes
+                ]
+                models.sort(key=lambda model: model.pretrained_images)
+
+                if not models:
+                    continue
+
+                x, means, stds, raw_accs = [], [], [], []
+                for model in models:
+                    repetitions = (
+                        model.get_pretrain_repetition_top1acc(ver)
+                        if pretrain
+                        else model.get_finetune_repetition_miou(ver, dataset, protocol)
+                    )
+                    repetitions *= 100
+                    differences = repetitions - baseline_repetitions
+
+                    x.append(model.pretrained_images)
+                    means.append(np.mean(differences))
+                    stds.append(np.std(differences, ddof=1))
+                    raw_accs.append(np.mean(repetitions))
+
+                x, means, stds = np.array(x), np.array(means), np.array(stds)
+                global_lows.extend(means - stds)
+                global_highs.extend(means + stds)
+                series_data.append({
+                    'num_classes': num_classes,
+                    'x': x,
+                    'means': means,
+                    'stds': stds,
+                    'last_raw': raw_accs[-1]
+                })
+
+            scratch_info = None
+            if not pretrain:
+                scratch = next(model for model in self.models if model.model_name == 'Scratch')
+                miou_repetitions = 100 * scratch.get_finetune_repetition_miou(ver, dataset, protocol)
+                mean_diff = np.mean(miou_repetitions - baseline_repetitions)
+                raw_scratch_mean = np.mean(miou_repetitions)
+                scratch_info = (mean_diff, raw_scratch_mean)
+                global_lows.append(mean_diff)
+
+            versions_payload[ver] = {
+                'baseline_raw_mean': baseline_raw_mean,
+                'series_data': series_data,
+                'scratch_info': scratch_info,
+            }
+
+        # Verifica se o valor bruto do Random init. é igual nos dois subplots
+        raw_scratch_vals = [
+            versions_payload[ver]['scratch_info'][1]
+            for ver in versions
+            if versions_payload[ver]['scratch_info'] is not None
+        ]
+        shared_raw_scratch = (
+            raw_scratch_vals[0]
+            if len(raw_scratch_vals) == len(versions) and np.allclose(raw_scratch_vals, raw_scratch_vals[0])
+            else None
         )
-        baseline_raw_mean = np.mean(baseline_repetitions)
 
-        # 1. Coleta todos os dados primeiro para avaliar o nível de ruído/sobreposição
-        series_data = []
-        all_lows, all_highs = [0.0], [0.0]
+        # Calcula ylim global compartilhado
+        if ylim is not None:
+            final_ylim = ylim
+        else:
+            y_span = max(global_highs) - min(global_lows)
+            y_margin = max(0.08 * y_span, 0.4)
+            ymin = min(global_lows) - y_margin
+            ymax = max(global_highs) + y_margin
+            total_y = ymax - ymin
 
-        for num_classes in num_classes_used:
-            models = [
-                model for model in self.models
-                if model.reduction_mode == 'default'
-                and model.pretrained_classes == num_classes
+            for payload in versions_payload.values():
+                if payload['scratch_info'] is not None:
+                    mean_diff, _ = payload['scratch_info']
+                    min_needed_y = mean_diff - total_y * 0.16
+                    if min_needed_y < ymin:
+                        ymin = min_needed_y
+
+            final_ylim = (ymin, ymax)
+
+        total_y = final_ylim[1] - final_ylim[0]
+
+        # 2. Cria figura 1x2 com eixo Y compartilhado
+        fig, axes = plt.subplots(
+            1, 2,
+            figsize=(width_in, height_in),
+            sharey=True,
+            gridspec_kw={'wspace': 0.06}
+        )
+
+        strong_colors = [
+            "#46B0ED",  # Azul royal intenso
+            "#E66F2F",  # Laranja queimado vibrante
+            "#0C7014",  # Roxo forte
+            '#C8102E',  # Vermelho carmim forte
+        ]
+
+        class_handles = [Line2D([], [], color='none', label='Classes:')]
+        for idx, num_classes in enumerate(num_classes_used):
+            class_handles.append(
+                Line2D([], [], color=strong_colors[idx % len(strong_colors)],
+                    marker='o', markersize=2.5, linestyle='None', label=f"{num_classes}")
+            )
+
+        if shared_raw_scratch is not None:
+            class_handles.append(
+                Line2D([], [], color='black', linestyle='--', linewidth=1.0,
+                    label=f'Random init.: {shared_raw_scratch:.2f}%')
+            )
+
+        # 3. Plota cada subplot (sem título)
+        for ax, ver in zip(axes, versions):
+            payload = versions_payload[ver]
+            baseline_raw_mean = payload['baseline_raw_mean']
+            series_data = payload['series_data']
+            scratch_info = payload['scratch_info']
+
+            ax.axhline(0, color='#555555', linestyle='-', linewidth=0.9, alpha=0.75, zorder=1)
+            ref_handles = [
+                Line2D([], [], color='#555555', linestyle='-', linewidth=0.9, alpha=0.75,
+                    label=f'Baseline: {baseline_raw_mean:.2f}%')
             ]
-            models.sort(key=lambda model: model.pretrained_images)
 
-            if not models:
-                continue
+            end_annotations = []
+            for idx, s in enumerate(series_data):
+                line_color = strong_colors[idx % len(strong_colors)]
+                lower = s['means'] - s['stds']
+                upper = s['means'] + s['stds']
 
-            x, means, stds, raw_accs = [], [], [], []
-            for model in models:
-                repetitions = (
-                    model.get_pretrain_repetition_top1acc(version) 
-                    if pretrain 
-                    else model.get_finetune_repetition_miou(version, dataset, protocol)
+                ax.plot(
+                    s['x'],
+                    s['means'],
+                    color=line_color,
+                    marker='o',
+                    markersize=2.5,
+                    linewidth=1.15,
+                    zorder=3
                 )
-                repetitions *= 100
-                differences = repetitions - baseline_repetitions
 
-                x.append(model.pretrained_images)
-                means.append(np.mean(differences))
-                stds.append(np.std(differences, ddof=1))
-                raw_accs.append(np.mean(repetitions))
-
-            x, means, stds = np.array(x), np.array(means), np.array(stds)
-            all_lows.extend(means - stds)
-            all_highs.extend(means + stds)
-            series_data.append({
-                'num_classes': num_classes,
-                'x': x,
-                'means': means,
-                'stds': stds,
-                'last_raw': raw_accs[-1]
-            })
-
-        # Calcula o índice de poluição visual (tamanho médio do desvio padrão vs. amplitude total do eixo Y)
-        y_span = max(all_highs) - min(all_lows)
-        mean_std = np.mean([np.mean(s['stds']) for s in series_data]) if series_data else 0
-        is_cluttered = (mean_std / y_span) > 0.12 if y_span > 0 else False
-
-        fig, ax = plt.subplots(figsize=(width_in, height_in))
-
-        # Linha horizontal discreta no zero
-        ax.axhline(0, color='#555555', linestyle='-', linewidth=0.8, alpha=0.65, zorder=1)
-
-        legend_handles = [Line2D([], [], color='none', label='Classes:')]
-        end_annotations = []
-
-        # 2. Plota usando errorbar (se limpo) ou fill_between (se muito sobreposto)
-        for s in series_data:
-            if is_cluttered:
-                line, = ax.plot(
-                    s['x'], s['means'],
-                    marker='o', markersize=2.5, linewidth=1.1, zorder=3
+                lines = ax.vlines(
+                    s['x'],
+                    lower,
+                    upper,
+                    colors=line_color,
+                    linewidth=2.2,
+                    alpha=0.6,
+                    zorder=2
                 )
-                line_color = line.get_color()
-                ax.fill_between(
-                    s['x'], s['means'] - s['stds'], s['means'] + s['stds'],
-                    color=line_color, alpha=0.14, linewidth=0, zorder=2
-                )
-            else:
-                eb = ax.errorbar(
-                    s['x'], s['means'], yerr=s['stds'],
-                    marker='o', markersize=2.5, capsize=1.8, linewidth=1.0, zorder=3
-                )
-                line_color = eb[0].get_color()
+                lines.set_capstyle('round')
 
-            legend_handles.append(
-                Line2D([], [], color=line_color, marker='o', markersize=2.5, linestyle='None', label=f"{s['num_classes']}")
+                end_annotations.append({
+                    'x': s['x'][-1],
+                    'y': s['means'][-1],
+                    'text': f"{s['last_raw']:.2f}%",
+                    'color': line_color
+                })
+
+            ax.set_xscale('log')
+            ax.set_xticks([20_000, 40_000, 80_000, 160_000, 320_000, 640_000, 1_280_000])
+            ax.set_xticklabels(['20k', '40k', '80k', '160k', '320k', '640k', '1.28M'], rotation=30)
+            ax.set_xlim(15_000, 2_800_000)
+            ax.set_ylim(final_ylim)
+
+            # Anti-colisão 2D (só ajusta Y se houver sobreposição real no eixo X também)
+            end_annotations.sort(key=lambda item: item['y'], reverse=True)
+            min_gap_y = total_y * 0.055
+            min_gap_x_log = 0.28  # Largura aproximada do texto em escala log10
+
+            placed = []
+            for item in end_annotations:
+                x_log = np.log10(item['x'])
+                adj_y = item['y']
+
+                while True:
+                    conflict = False
+                    for px_log, py in placed:
+                        if abs(x_log - px_log) < min_gap_x_log and abs(adj_y - py) < min_gap_y:
+                            adj_y = py - min_gap_y
+                            conflict = True
+                            break
+                    if not conflict:
+                        break
+
+                placed.append((x_log, adj_y))
+
+                ax.annotate(
+                    item['text'],
+                    xy=(item['x'], item['y']),
+                    xytext=(item['x'] * 1.15, adj_y),
+                    fontsize=4.6,
+                    fontweight='bold',
+                    color=item['color'],
+                    va='center',
+                    ha='left',
+                    zorder=4
+                )
+
+            if scratch_info is not None:
+                mean_diff, raw_scratch_mean = scratch_info
+                ax.axhline(mean_diff, color='black', linestyle='--', linewidth=1.0, zorder=2)
+                if shared_raw_scratch is None:
+                    ref_handles.append(
+                        Line2D([], [], color='black', linestyle='--', linewidth=1.0,
+                            label=f'Random init.: {raw_scratch_mean:.2f}%')
+                    )
+
+            ax.set_xlabel('Pretrained Images')
+
+            ax.legend(
+                handles=ref_handles,
+                loc='lower right',
+                fontsize=4.8,
+                handlelength=1.4,
+                handletextpad=0.4,
+                borderpad=0.3,
+                labelspacing=0.25,
+                frameon=True,
+                facecolor='white',
+                framealpha=0.85,
+                edgecolor='#cccccc'
             )
 
-            end_annotations.append({
-                'x': s['x'][-1],
-                'y': s['means'][-1],
-                'text': f"{s['last_raw']:.2f}%",
-                'color': line_color
-            })
+            ax.grid(alpha=0.2, linewidth=0.5, zorder=0)
 
-        # Configura escalas e limites antes de resolver colisões de texto
-        ax.set_xscale('log')
-        ax.set_xticks([20_000, 40_000, 80_000, 160_000, 320_000, 640_000, 1_280_000])
-        ax.set_xticklabels(['20k', '40k', '80k', '160k', '320k', '640k', '1.28M'], rotation=30)
-        ax.set_xlim(15_000, 2_800_000)
+        axes[0].set_ylabel('Top-1 Acc. Diff (pp)' if pretrain else 'mIoU Diff (pp)')
 
-        y_margin = max(0.08 * y_span, 0.4)
-        ax.set_ylim(min(all_lows) - y_margin, max(all_highs) + y_margin)
-        ymin, ymax = ax.get_ylim()
-        total_y = ymax - ymin
-
-        # 3. Anti-colisão automático para os rótulos percentuais finais (empilha verticalmente se estiverem perto)
-        end_annotations.sort(key=lambda item: item['y'])
-        min_gap_y = total_y * 0.065  # Espaçamento mínimo proporcional à altura do gráfico
-
-        adjusted_ys = [item['y'] for item in end_annotations]
-        for i in range(1, len(adjusted_ys)):
-            if adjusted_ys[i] - adjusted_ys[i - 1] < min_gap_y:
-                adjusted_ys[i] = adjusted_ys[i - 1] + min_gap_y
-
-        for item, adj_y in zip(end_annotations, adjusted_ys):
-            ax.annotate(
-                item['text'],
-                xy=(item['x'], item['y']),
-                xytext=(item['x'] * 1.12, adj_y),
-                fontsize=4.6,
-                fontweight='bold',
-                color=item['color'],
-                va='center',
-                ha='left',
-                zorder=4
-            )
-
-        # 4. Baseline sempre acima da linha do zero, com offset proporcional à escala do gráfico
-        ax.text(
-            0.98, total_y * 0.015, 
-            f'Baseline: {baseline_raw_mean:.2f}%', 
-            transform=ax.get_yaxis_transform(),
-            fontsize=5.2,
-            color='#444444',
-            va='bottom',
-            ha='right',
-            zorder=2
-        )
-
-        # 5. Posicionamento adaptativo do Random init. (escolhe o lado com menos curvas por perto)
-        if not pretrain:
-            scratch = next(model for model in self.models if model.model_name == 'Scratch')
-            miou_repetitions = 100 * scratch.get_finetune_repetition_miou(version, dataset, protocol)
-            mean_diff = np.mean(miou_repetitions - baseline_repetitions)
-            raw_scratch_mean = np.mean(miou_repetitions)
-
-            # Garante que a linha do scratch caiba no eixo Y
-            if mean_diff < ymin + total_y * 0.05:
-                ax.set_ylim(mean_diff - total_y * 0.12, ymax)
-                ymin, ymax = ax.get_ylim()
-                total_y = ymax - ymin
-
-            ax.axhline(mean_diff, color='black', linestyle='--', linewidth=1.0, zorder=2)
-
-            # Mede a distância mínima das curvas na esquerda vs. direita para escolher onde por o texto
-            left_dist = min(abs(s['means'][0] - mean_diff) for s in series_data)
-            right_dist = min(abs(s['means'][-1] - mean_diff) for s in series_data)
-            
-            if right_dist > left_dist * 1.2:
-                x_pos, h_align = 0.98, 'right'
-            else:
-                x_pos, h_align = 0.02, 'left'
-
-            # Decide se coloca o texto acima ou abaixo da linha tracejada
-            place_below = (mean_diff - ymin) > total_y * 0.12 and any(
-                0 < (s['means'][0 if h_align == 'left' else -1] - mean_diff) < total_y * 0.12
-                for s in series_data
-            )
-            y_pos = mean_diff - (total_y * 0.015) if place_below else mean_diff + (total_y * 0.015)
-            v_align = 'top' if place_below else 'bottom'
-
-            ax.text(
-                x_pos, y_pos, 
-                f'Random init.: {raw_scratch_mean:.2f}%', 
-                transform=ax.get_yaxis_transform(),
-                fontsize=5.2,
-                color='black',
-                va=v_align,
-                ha=h_align,
-                zorder=2
-            )
-
-        ax.set_xlabel('Pretrained Images')
-        ax.set_ylabel('Top-1 Acc. Diff (pp)' if pretrain else 'mIoU Diff (pp)')
-
-        leg = ax.legend(
-            handles=legend_handles,
+        # Legenda global centralizada acima dos dois subplots em uma linha só, mantendo a mesma altura do plot único
+        leg_classes = fig.legend(
+            handles=class_handles,
             loc='lower center',
-            bbox_to_anchor=(0.5, 1.01),
-            ncol=len(legend_handles),
-            columnspacing=0.6,
-            handletextpad=0.2,
-            handlelength=0.8,
+            bbox_to_anchor=(0.5, 0.90),
+            ncol=len(class_handles),
+            columnspacing=0.7,
+            handletextpad=0.25,
+            handlelength=1.0,
             borderpad=0.0,
             frameon=False
         )
-        leg.legend_handles[0].set_visible(False)
-        leg.get_texts()[0].set_x(-8)
-
-        ax.grid(alpha=0.2, linewidth=0.5, zorder=0)
-        plt.tight_layout(pad=0.1)
+        leg_classes.legend_handles[0].set_visible(False)
+        leg_classes.get_texts()[0].set_x(-8)
 
         if save_path is not None:
-            plt.savefig(save_path, dpi=300, bbox_inches='tight', pad_inches=0.02)
+            plt.savefig(
+                save_path / filename,
+                dpi=300,
+                bbox_inches='tight',
+                bbox_extra_artists=(leg_classes,),
+                pad_inches=0.03
+            )
         plt.close(fig)
 
         

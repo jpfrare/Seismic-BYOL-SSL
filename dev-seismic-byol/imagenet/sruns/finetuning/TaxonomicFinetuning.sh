@@ -15,11 +15,11 @@ level=(9 7 6 3)
 red_mode=taxonomic
 
 for l in "${level[@]}"; do
-    if [ "${level}" -eq 9 ]; then
+    if [ "${l}" -eq 9 ]; then
         num_classes=477
-    elif [ "${level}" -eq 7 ]; then
+    elif [ "${l}" -eq 7 ]; then
         num_classes=200
-    elif [ "${level}" -eq 6 ]; then
+    elif [ "${l}" -eq 6 ]; then
         num_classes=80
     else
         num_classes=9

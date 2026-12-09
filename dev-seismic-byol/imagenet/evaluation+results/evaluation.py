@@ -102,36 +102,26 @@ versions = ['traditional', 'modern']
 
 scratch_baseline = ModelInfo(ROOT, scratch= True, datasets= datasets, protocols= protocols)
 default_metrics = build_default_metrics(root_path= ROOT, datasets= datasets, protocols= protocols)
+taxonomic_metrics = build_taxonomic_metrics(root_path= ROOT, datasets= datasets, protocols= protocols)
 
 #-----------------------------------------------------------------------pré-treino--------------------------------------------
 pretrain_infos = build_infos(versions)
-for version in versions:
-        PRETRAIN_SAVE = SAVE_PRETRAIN_PATH / version 
-        os.makedirs(PRETRAIN_SAVE, exist_ok= True)
 
-        df_abs_mean, df_abs_std = default_metrics.build_default_dataframe(version, False, True)
-        df_rel_mean, df_rel_std = default_metrics.build_default_dataframe(version, True, True)
-        default_metrics.plot_baseline_relative_metric(True, version, None, None, save_path= PRETRAIN_SAVE/'relative.png')
-        default_metrics.plot_heatmap(df_abs_mean, df_abs_std, 'absolute_metrics', PRETRAIN_SAVE)
-        default_metrics.plot_heatmap(df_rel_mean, df_rel_std, 'relative_metrics', PRETRAIN_SAVE)
-        
+PRETRAIN_SAVE = SAVE_PRETRAIN_PATH
+os.makedirs(PRETRAIN_SAVE, exist_ok= True)
 
-
-
+default_metrics.plot_baseline_relative_metric_comparison('default', True,  None, None, PRETRAIN_SAVE)
+taxonomic_metrics.plot_tax_x_default_comparison('taxonomic', True,  None, None, PRETRAIN_SAVE)
 
 #------------------------------------------------------------------finetune-------------------------------------------------------
+taxonomic_metrics += scratch_baseline
 default_metrics += scratch_baseline
 for dataset in datasets:
         for protocol in protocols:
-                for version in versions:
-                        FINETUNE_SAVE = SAVE_FINETUNE_PATH / version / dataset / protocol
-                        os.makedirs(FINETUNE_SAVE, exist_ok= True)
-
-                        df_abs_mean, df_abs_std = default_metrics.build_default_dataframe(version, False, False, dataset, protocol)
-                        df_rel_mean, df_rel_std = default_metrics.build_default_dataframe(version, True, False, dataset, protocol)
-                        default_metrics.plot_baseline_relative_metric(False, version, dataset, protocol, FINETUNE_SAVE / 'relative.png')
-                        default_metrics.plot_heatmap(df_abs_mean, df_abs_std, 'absolute_metrics', FINETUNE_SAVE, False)
-                        default_metrics.plot_heatmap(df_rel_mean, df_rel_std, 'relative_metrics', FINETUNE_SAVE, False)
+                FINETUNE_SAVE = SAVE_FINETUNE_PATH / dataset / protocol
+                os.makedirs(FINETUNE_SAVE, exist_ok= True)
+                default_metrics.plot_baseline_relative_metric_comparison('default', False,  dataset, protocol, FINETUNE_SAVE)
+                taxonomic_metrics.plot_tax_x_default_comparison('taxonomic', False, dataset, protocol, FINETUNE_SAVE)
 
                 
 
