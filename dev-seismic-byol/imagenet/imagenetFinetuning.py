@@ -155,6 +155,8 @@ if organizer.args.train_size == 'all':
 else:
     train_dataset = SeismicReducibleDataset(root=dataset_path, size= int(organizer.args.train_size), transform=transform_pipeline)
 
+print(f'Using {len(train_dataset)} samples!')
+
 data_module = SeismicDataModule(
     root = dataset_path,
     batch_size=batch_size,
