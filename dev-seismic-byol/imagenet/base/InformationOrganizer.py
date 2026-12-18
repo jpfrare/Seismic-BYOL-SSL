@@ -150,6 +150,8 @@ class FinetuningOrganizer(TrainOrganizer):
         )
         self.parser.add_argument("--finetune_dataset", type= str, choices= ['f3_N', 'seam_ai_N'], required= True, help= 'dataset de finetune')
 
+        self.parser.add_argument("--train_size", type= str, default= 'all', help= 'quantos dados de finetuning')
+
         self.parser.add_argument("--eval", action= 'store_true', help= 'será feita a avaliação')
 
     def _get_finetune_dirs_and_set_model_name(self):
@@ -159,7 +161,7 @@ class FinetuningOrganizer(TrainOrganizer):
         else:
             dirs =  super()._get_dirs_and_set_model_name()
             
-        dirs = dirs / f'finetune_{self.args.finetune_dataset}'/ f'{self.args.backbone_freeze}_{self.args.pred_head}'
+        dirs = dirs / f'finetune_{self.args.finetune_dataset}'/ f'{self.args.backbone_freeze}_{self.args.pred_head}' / self.args.train_size
         self.finetune_model_name = f'{self.model_name}_finetune_{self.args.finetune_dataset}'
         return dirs
     

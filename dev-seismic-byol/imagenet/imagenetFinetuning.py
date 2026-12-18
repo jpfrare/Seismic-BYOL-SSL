@@ -150,7 +150,11 @@ transform_pipeline = TransformPipeline([
     Transpose([2,0,1])
 ])
 
-train_dataset = SeismicFullDataset(root=dataset_path, partition='train', transform=transform_pipeline)
+if organizer.args.train_size == 'all':
+    train_dataset = SeismicFullDataset(root=dataset_path, partition='train', transform=transform_pipeline)
+else:
+    train_dataset = SeismicReducibleDataset(root=dataset_path, size= int(organizer.args.train_size), transform=transform_pipeline)
+
 data_module = SeismicDataModule(
     root = dataset_path,
     batch_size=batch_size,
@@ -161,7 +165,7 @@ data_module = SeismicDataModule(
     train_dataset = train_dataset,
     val_dataset = None,
     test_dataset = None,
-    )
+)
 
 
 if not (organizer.finetune_ckpt_dir / 'best.ckpt').exists():
